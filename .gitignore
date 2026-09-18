@@ -1,0 +1,34 @@
+# ===== IDE =====
+.idea/
+*.iml
+*.ipr
+*.iws
+.vscode/
+out/
+
+# ===== Gradle =====
+build/
+.gradle/
+gradle.properties.local
+# NB : gradlew, gradlew.bat et gradle/wrapper/gradle-wrapper.jar sont volontairement
+# suivis par Git (pas ignorés) pour éviter le problème rencontré avec marketplacemod.
+
+# ===== Fichiers générés par le système =====
+.DS_Store
+Thumbs.db
+
+# ===== Logs / run =====
+run/
+*.log
+
+# ===== Fichiers de configuration locaux (jamais de secrets committés) =====
+*.local
+*.env
+config/frienda-market-sync/config.json
+
+# ===== Fichiers binaires ou exécutables =====
+*.jar
+*.class
+*.exe
+*.dll
+!gradle/wrapper/gradle-wrapper.jar

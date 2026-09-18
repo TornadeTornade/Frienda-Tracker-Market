@@ -1,0 +1,25 @@
+{
+  "schemaVersion": 1,
+  "id": "frienda-tracker-market",
+  "version": "${version}",
+  "name": "Frienda Tracker: Market",
+  "description": "Synchronise les ventes/annonces d'un marché virtuel (data.json) vers Supabase pour le Tracker, sans dépendre du mod market.",
+  "authors": ["tornade_tornade"],
+  "contact": {
+    "homepage": "https://discord.gg/Xzn6YKdmP8",
+    "sources": "https://github.com/TornadeTornade/Frienda-Tracker-Market"
+  },
+  "license": "All-Rights-Reserved",
+  "environment": "server",
+  "entrypoints": {
+    "main": [
+      "net.frienda.marketsync.FriendaTrackerMarket"
+    ]
+  },
+  "depends": {
+		"fabricloader": ">=0.19.2",
+		"minecraft": "~1.21.11",
+		"java": ">=21",
+		"fabric-api": "*"
+	}
+}
