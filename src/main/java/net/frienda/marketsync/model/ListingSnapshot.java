@@ -1,5 +1,6 @@
 package net.frienda.marketsync.model;
 
+import java.util.List;
 import java.util.UUID;
 
 /**
@@ -17,10 +18,16 @@ public record ListingSnapshot(
         String itemName,
         int itemCount,
         int price,
-        String currency
+        String currency,
+        List<ContentEntry> contents
 ) {
-    public static UUID computeSyntheticId(UUID sellerUuid, String itemId, String itemName, int itemCount, int price, String currency) {
+    public static UUID computeSyntheticId(UUID sellerUuid, String itemId, String itemName, int itemCount, int price, String currency, List<ContentEntry> contents) {
         String key = String.join("|", sellerUuid.toString(), itemId, itemName, String.valueOf(itemCount), String.valueOf(price), currency);
+        // Deux shulkers identiques mais au contenu différent doivent avoir des ids différents.
+        // Contenu vide => clé inchangée (les ids des annonces existantes ne bougent pas).
+        if (contents != null && !contents.isEmpty()) {
+            key += "|" + contents;
+        }
         return UUID.nameUUIDFromBytes(key.getBytes(java.nio.charset.StandardCharsets.UTF_8));
     }
 }

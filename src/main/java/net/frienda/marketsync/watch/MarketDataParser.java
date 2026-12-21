@@ -4,8 +4,11 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
+import net.frienda.marketsync.model.ContentEntry;
 import net.frienda.marketsync.model.ListingSnapshot;
 import net.frienda.marketsync.model.SaleSnapshot;
+import net.minecraft.component.DataComponentTypes;
+import net.minecraft.component.type.ContainerComponent;
 import net.minecraft.item.ItemStack;
 import net.minecraft.nbt.NbtElement;
 import net.minecraft.nbt.NbtHelper;
@@ -18,6 +21,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -56,8 +60,10 @@ public final class MarketDataParser {
                 String itemName = item.getName().getString();
                 int itemCount = item.getCount();
 
-                UUID syntheticId = ListingSnapshot.computeSyntheticId(sellerUuid, itemId, itemName, itemCount, price, currency);
-                listings.add(new ListingSnapshot(syntheticId, sellerUuid, sellerName, itemId, itemName, itemCount, price, currency));
+                List<ContentEntry> contents = extractContents(item);
+
+                UUID syntheticId = ListingSnapshot.computeSyntheticId(sellerUuid, itemId, itemName, itemCount, price, currency, contents);
+                listings.add(new ListingSnapshot(syntheticId, sellerUuid, sellerName, itemId, itemName, itemCount, price, currency, contents));
             }
         }
 
@@ -78,17 +84,39 @@ public final class MarketDataParser {
                     String itemId = Registries.ITEM.getId(item.getItem()).toString();
                     String itemName = item.getName().getString();
                     int itemCount = item.getCount();
+                    List<ContentEntry> contents = extractContents(item);
 
                     // sellerName n'est pas stocké dans les entrées de saleHistory (seul l'UUID sert de clé) —
                     // on retombe sur le nom vu dans les annonces actives si dispo, sinon l'UUID en dernier recours.
                     String sellerName = findSellerName(listings, sellerUuid).orElse(sellerUuid.toString());
 
-                    sales.add(new SaleSnapshot(sellerUuid, sellerName, buyerUuid, buyerName, itemId, itemName, itemCount, price, currency, timestamp));
+                    sales.add(new SaleSnapshot(sellerUuid, sellerName, buyerUuid, buyerName, itemId, itemName, itemCount, price, currency, timestamp, contents));
                 }
             }
         }
 
         return new Snapshot(listings, sales);
+    }
+
+    /**
+     * Contenu d'un conteneur (shulker box de toute couleur) via le composant minecraft:container.
+     * Les stacks identiques sont additionnées. Les conteneurs imbriqués ne sont pas dépliés
+     * (un shulker ne peut de toute façon pas en contenir un autre en vanilla).
+     */
+    private static List<ContentEntry> extractContents(ItemStack item) {
+        ContainerComponent container = item.get(DataComponentTypes.CONTAINER);
+        if (container == null) {
+            return List.of();
+        }
+        Map<String, ContentEntry> merged = new LinkedHashMap<>();
+        for (ItemStack inner : container.iterateNonEmpty()) {
+            String id = Registries.ITEM.getId(inner.getItem()).toString();
+            String name = inner.getName().getString();
+            merged.merge(id + "|" + name,
+                    new ContentEntry(id, name, inner.getCount()),
+                    (a, b) -> new ContentEntry(a.itemId(), a.itemName(), a.count() + b.count()));
+        }
+        return List.copyOf(merged.values());
     }
 
     private static java.util.Optional<String> findSellerName(List<ListingSnapshot> listings, UUID sellerUuid) {
