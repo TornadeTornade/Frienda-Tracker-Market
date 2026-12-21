@@ -1,0 +1,202 @@
+diff --git a/src/main/java/net/frienda/marketsync/model/ContentEntry.java b/src/main/java/net/frienda/marketsync/model/ContentEntry.java
+new file mode 100644
+index 0000000..4d6fb60
+--- /dev/null
++++ b/src/main/java/net/frienda/marketsync/model/ContentEntry.java
+@@ -0,0 +1,5 @@
++package net.frienda.marketsync.model;
++
++/** Une ligne du contenu d'un conteneur (shulker box, etc.) : objet + quantité totale. */
++public record ContentEntry(String itemId, String itemName, int count) {
++}
+diff --git a/src/main/java/net/frienda/marketsync/model/ListingSnapshot.java b/src/main/java/net/frienda/marketsync/model/ListingSnapshot.java
+index a83d959..774a24c 100644
+--- a/src/main/java/net/frienda/marketsync/model/ListingSnapshot.java
++++ b/src/main/java/net/frienda/marketsync/model/ListingSnapshot.java
+@@ -1,5 +1,6 @@
+ package net.frienda.marketsync.model;
+ 
++import java.util.List;
+ import java.util.UUID;
+ 
+ /**
+@@ -17,10 +18,16 @@ public record ListingSnapshot(
+         String itemName,
+         int itemCount,
+         int price,
+-        String currency
++        String currency,
++        List<ContentEntry> contents
+ ) {
+-    public static UUID computeSyntheticId(UUID sellerUuid, String itemId, String itemName, int itemCount, int price, String currency) {
++    public static UUID computeSyntheticId(UUID sellerUuid, String itemId, String itemName, int itemCount, int price, String currency, List<ContentEntry> contents) {
+         String key = String.join("|", sellerUuid.toString(), itemId, itemName, String.valueOf(itemCount), String.valueOf(price), currency);
++        // Deux shulkers identiques mais au contenu différent doivent avoir des ids différents.
++        // Contenu vide => clé inchangée (les ids des annonces existantes ne bougent pas).
++        if (contents != null && !contents.isEmpty()) {
++            key += "|" + contents;
++        }
+         return UUID.nameUUIDFromBytes(key.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+     }
+ }
+diff --git a/src/main/java/net/frienda/marketsync/model/SaleSnapshot.java b/src/main/java/net/frienda/marketsync/model/SaleSnapshot.java
+index b9c232f..a0271de 100644
+--- a/src/main/java/net/frienda/marketsync/model/SaleSnapshot.java
++++ b/src/main/java/net/frienda/marketsync/model/SaleSnapshot.java
+@@ -1,5 +1,6 @@
+ package net.frienda.marketsync.model;
+ 
++import java.util.List;
+ import java.util.UUID;
+ 
+ /** Une vente telle que lue dans "saleHistory" du data.json de marketplacemod. */
+@@ -13,6 +14,7 @@ public record SaleSnapshot(
+         int itemCount,
+         int price,
+         String currency,
+-        long timestamp
++        long timestamp,
++        List<ContentEntry> contents
+ ) {
+ }
+diff --git a/src/main/java/net/frienda/marketsync/supabase/SupabaseClient.java b/src/main/java/net/frienda/marketsync/supabase/SupabaseClient.java
+index b00ecf9..2897138 100644
+--- a/src/main/java/net/frienda/marketsync/supabase/SupabaseClient.java
++++ b/src/main/java/net/frienda/marketsync/supabase/SupabaseClient.java
+@@ -1,8 +1,10 @@
+ package net.frienda.marketsync.supabase;
+ 
++import com.google.gson.JsonArray;
+ import com.google.gson.JsonObject;
+ import net.frienda.marketsync.FriendaTrackerMarket;
+ import net.frienda.marketsync.config.SyncConfig;
++import net.frienda.marketsync.model.ContentEntry;
+ import net.frienda.marketsync.model.ListingSnapshot;
+ import net.frienda.marketsync.model.SaleSnapshot;
+ 
+@@ -12,6 +14,7 @@ import java.net.http.HttpRequest;
+ import java.net.http.HttpResponse;
+ import java.time.Duration;
+ import java.time.Instant;
++import java.util.List;
+ 
+ /**
+  * Pousse les instantanés lus dans data.json vers les tables Supabase (market_listings /
+@@ -42,6 +45,8 @@ public final class SupabaseClient {
+         body.addProperty("price", listing.price());
+         body.addProperty("currency", listing.currency());
+         body.addProperty("status", "active");
++        // Toujours envoyé (tableau vide pour un objet normal) : un upsert écrase l'ancienne valeur.
++        body.add("item_contents", contentsToJson(listing.contents()));
+ 
+         HttpRequest request = baseRequest(SyncConfig.getListingsTable() + "?on_conflict=listing_uid", "return=minimum,resolution=merge-duplicates")
+                 .POST(HttpRequest.BodyPublishers.ofString(body.toString()))
+@@ -78,6 +83,7 @@ public final class SupabaseClient {
+         tx.addProperty("price", sale.price());
+         tx.addProperty("currency", sale.currency());
+         tx.addProperty("sold_at", Instant.ofEpochMilli(sale.timestamp()).toString());
++        tx.add("item_contents", contentsToJson(sale.contents()));
+ 
+         HttpRequest request = baseRequest(SyncConfig.getTransactionsTable(), "return=minimum")
+                 .POST(HttpRequest.BodyPublishers.ofString(tx.toString()))
+@@ -85,6 +91,20 @@ public final class SupabaseClient {
+         send(request, "insertTransaction");
+     }
+ 
++    private static JsonArray contentsToJson(List<ContentEntry> contents) {
++        JsonArray array = new JsonArray();
++        if (contents != null) {
++            for (ContentEntry entry : contents) {
++                JsonObject o = new JsonObject();
++                o.addProperty("item_id", entry.itemId());
++                o.addProperty("item_name", entry.itemName());
++                o.addProperty("count", entry.count());
++                array.add(o);
++            }
++        }
++        return array;
++    }
++
+     private HttpRequest.Builder baseRequest(String pathAndQuery, String preferHeader) {
+         return HttpRequest.newBuilder()
+                 .uri(URI.create(stripTrailingSlash(SyncConfig.getSupabaseUrl()) + "/rest/v1/" + pathAndQuery))
+diff --git a/src/main/java/net/frienda/marketsync/watch/MarketDataParser.java b/src/main/java/net/frienda/marketsync/watch/MarketDataParser.java
+index 5900134..6dfd6ec 100644
+--- a/src/main/java/net/frienda/marketsync/watch/MarketDataParser.java
++++ b/src/main/java/net/frienda/marketsync/watch/MarketDataParser.java
+@@ -4,8 +4,11 @@ import com.google.gson.JsonArray;
+ import com.google.gson.JsonElement;
+ import com.google.gson.JsonObject;
+ import com.google.gson.JsonParser;
++import net.frienda.marketsync.model.ContentEntry;
+ import net.frienda.marketsync.model.ListingSnapshot;
+ import net.frienda.marketsync.model.SaleSnapshot;
++import net.minecraft.component.DataComponentTypes;
++import net.minecraft.component.type.ContainerComponent;
+ import net.minecraft.item.ItemStack;
+ import net.minecraft.nbt.NbtElement;
+ import net.minecraft.nbt.NbtHelper;
+@@ -18,6 +21,7 @@ import java.nio.charset.StandardCharsets;
+ import java.nio.file.Files;
+ import java.nio.file.Path;
+ import java.util.ArrayList;
++import java.util.LinkedHashMap;
+ import java.util.List;
+ import java.util.Map;
+ import java.util.UUID;
+@@ -56,8 +60,10 @@ public final class MarketDataParser {
+                 String itemName = item.getName().getString();
+                 int itemCount = item.getCount();
+ 
+-                UUID syntheticId = ListingSnapshot.computeSyntheticId(sellerUuid, itemId, itemName, itemCount, price, currency);
+-                listings.add(new ListingSnapshot(syntheticId, sellerUuid, sellerName, itemId, itemName, itemCount, price, currency));
++                List<ContentEntry> contents = extractContents(item);
++
++                UUID syntheticId = ListingSnapshot.computeSyntheticId(sellerUuid, itemId, itemName, itemCount, price, currency, contents);
++                listings.add(new ListingSnapshot(syntheticId, sellerUuid, sellerName, itemId, itemName, itemCount, price, currency, contents));
+             }
+         }
+ 
+@@ -78,12 +84,13 @@ public final class MarketDataParser {
+                     String itemId = Registries.ITEM.getId(item.getItem()).toString();
+                     String itemName = item.getName().getString();
+                     int itemCount = item.getCount();
++                    List<ContentEntry> contents = extractContents(item);
+ 
+                     // sellerName n'est pas stocké dans les entrées de saleHistory (seul l'UUID sert de clé) —
+                     // on retombe sur le nom vu dans les annonces actives si dispo, sinon l'UUID en dernier recours.
+                     String sellerName = findSellerName(listings, sellerUuid).orElse(sellerUuid.toString());
+ 
+-                    sales.add(new SaleSnapshot(sellerUuid, sellerName, buyerUuid, buyerName, itemId, itemName, itemCount, price, currency, timestamp));
++                    sales.add(new SaleSnapshot(sellerUuid, sellerName, buyerUuid, buyerName, itemId, itemName, itemCount, price, currency, timestamp, contents));
+                 }
+             }
+         }
+@@ -91,6 +98,27 @@ public final class MarketDataParser {
+         return new Snapshot(listings, sales);
+     }
+ 
++    /**
++     * Contenu d'un conteneur (shulker box de toute couleur) via le composant minecraft:container.
++     * Les stacks identiques sont additionnées. Les conteneurs imbriqués ne sont pas dépliés
++     * (un shulker ne peut de toute façon pas en contenir un autre en vanilla).
++     */
++    private static List<ContentEntry> extractContents(ItemStack item) {
++        ContainerComponent container = item.get(DataComponentTypes.CONTAINER);
++        if (container == null) {
++            return List.of();
++        }
++        Map<String, ContentEntry> merged = new LinkedHashMap<>();
++        for (ItemStack inner : container.iterateNonEmpty()) {
++            String id = Registries.ITEM.getId(inner.getItem()).toString();
++            String name = inner.getName().getString();
++            merged.merge(id + "|" + name,
++                    new ContentEntry(id, name, inner.getCount()),
++                    (a, b) -> new ContentEntry(a.itemId(), a.itemName(), a.count() + b.count()));
++        }
++        return List.copyOf(merged.values());
++    }
++
+     private static java.util.Optional<String> findSellerName(List<ListingSnapshot> listings, UUID sellerUuid) {
+         return listings.stream().filter(l -> l.sellerUuid().equals(sellerUuid)).map(ListingSnapshot::sellerName).findFirst();
+     }
